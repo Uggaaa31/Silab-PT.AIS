@@ -107,6 +107,23 @@ $supervisorList = $pdo->query(
     "SELECT id, nama FROM pengguna WHERE role='admin' AND status='aktif'"
 )->fetchAll();
 
+// ── Data untuk Tab Sertifikat PDF ────────────────────────────
+$sampelSertifikat = $pdo->query("
+    SELECT DISTINCT s.id, s.kode_sampel, s.jenis_material, s.klien
+    FROM sampel s
+    WHERE EXISTS (SELECT 1 FROM qc_sampel q WHERE q.sampel_id = s.id AND NOT (q.tipe_qc = 'standar' AND q.nilai_qc IS NULL AND q.preparasi_id IS NULL))
+       OR EXISTS (SELECT 1 FROM hasil_uji h WHERE h.sampel_id = s.id)
+    ORDER BY s.id DESC
+")->fetchAll();
+
+$klienSertifikat = $pdo->query(
+    "SELECT DISTINCT klien FROM sampel WHERE klien IS NOT NULL AND klien != '' ORDER BY klien"
+)->fetchAll(PDO::FETCH_COLUMN);
+
+$batchSertifikat = $pdo->query(
+    "SELECT nomor_penerimaan, klien, tanggal_terima FROM penerimaan_sampel ORDER BY tanggal_terima DESC"
+)->fetchAll();
+
 require_once __DIR__ . '/../includes/header.php';
 ?>
 
@@ -174,6 +191,7 @@ require_once __DIR__ . '/../includes/header.php';
         <?php if ($qcPending > 0): ?><span class="badge-alert" style="margin-left:4px"><?= $qcPending ?></span><?php endif; ?>
     </button>
     <?php endif; ?>
+    <button class="tab-btn <?= $tab==='sertifikat'?'active':'' ?>" onclick="switchTab('sertifikat',this)">&#128196; Sertifikat PDF</button>
 </div>
 
 <!-- ── TAB 1: DASHBOARD QC ──────────────────────────────── -->
@@ -186,7 +204,7 @@ require_once __DIR__ . '/../includes/header.php';
                     <th>No. WO</th><th>Sampel</th><th>Tipe QC</th>
                     <th>Parameter</th><th>Nilai Terukur</th><th>Nilai Expected</th>
                     <th>% Recovery</th><th>Batas QC</th><th>Flag</th>
-                    <th>Status Review</th><th>Tanggal</th>
+                    <th>Status Review</th><th>Tanggal</th><th>Aksi</th>
                 </tr>
             </thead>
             <tbody>
@@ -218,10 +236,15 @@ require_once __DIR__ . '/../includes/header.php';
                 <td><span class="flag-<?= $q['flag'] ?>"><?= strtoupper($q['flag']) ?></span></td>
                 <td><?= badgeStatus($q['status_qc']) ?></td>
                 <td><?= fmtTgl($q['tanggal_uji']) ?></td>
+                <td>
+                    <a href="<?= BASE_URL ?>/exports/sertifikat_pdf.php?qc_id=<?= (int)$q['id'] ?>&from=qc"
+                       class="btn btn-gold btn-sm"
+                       title="Download Sertifikat PDF">&#11015; PDF</a>
+                </td>
             </tr>
             <?php endforeach; ?>
             <?php if (!$qcList): ?>
-                <tr><td colspan="11" style="text-align:center;color:var(--text3);padding:20px">Belum ada data QC.</td></tr>
+                <tr><td colspan="12" style="text-align:center;color:var(--text3);padding:20px">Belum ada data QC.</td></tr>
             <?php endif; ?>
             </tbody>
         </table>
@@ -511,6 +534,67 @@ require_once __DIR__ . '/../includes/header.php';
 <?php endif; ?>
 </div>
 
+<!-- ── TAB 4: SERTIFIKAT PDF ────────────────────────────── -->
+<div id="tab-sertifikat" class="tab-pane <?= $tab==='sertifikat'?'active':'' ?>">
+    <div class="grid2">
+        <div class="card">
+            <div class="card-title">&#128196; Download Sertifikat per Sampel</div>
+            <p style="font-size:.78rem;color:var(--text3);margin-bottom:14px">
+                Generate file <strong>.pdf</strong> sertifikat hasil uji &amp; validasi QC langsung dari server untuk satu sampel.
+            </p>
+            <form method="GET" action="<?= BASE_URL ?>/exports/sertifikat_pdf.php" style="display:grid;gap:12px">
+                <input type="hidden" name="from" value="qc"/>
+                <div class="form-group">
+                    <label>Pilih Sampel <span style="color:var(--red)">*</span></label>
+                    <select name="sampel_id" required>
+                        <option value="">-- Pilih Sampel --</option>
+                        <?php foreach ($sampelSertifikat as $ss): ?>
+                            <option value="<?= (int)$ss['id'] ?>">
+                                <?= bersihkan($ss['kode_sampel']) ?>
+                                <?= $ss['jenis_material'] ? ' — ' . bersihkan($ss['jenis_material']) : '' ?>
+                                <?= $ss['klien'] ? ' (' . bersihkan($ss['klien']) . ')' : '' ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <button type="submit" class="btn btn-gold" style="justify-self:start">&#11015; Download PDF Sertifikat</button>
+            </form>
+        </div>
+
+        <div class="card">
+            <div class="card-title">&#128101; Download Sertifikat per Klien / Batch</div>
+            <p style="font-size:.78rem;color:var(--text3);margin-bottom:14px">
+                Generate file <strong>.pdf</strong> sertifikat gabungan berdasarkan Klien atau Nomor Penerimaan (Batch).
+            </p>
+            <form method="GET" action="<?= BASE_URL ?>/exports/sertifikat_pdf.php" style="display:grid;gap:12px">
+                <input type="hidden" name="from" value="qc"/>
+                <div class="form-group">
+                    <label>Pilih Klien <span style="color:var(--red)">*</span></label>
+                    <select name="klien" id="certKlienSelect" onchange="filterBatchSertifikat()" required>
+                        <option value="">-- Pilih Klien --</option>
+                        <?php foreach ($klienSertifikat as $ks): ?>
+                            <option value="<?= bersihkan($ks) ?>"><?= bersihkan($ks) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Batch / Nomor Penerimaan (Opsional)</label>
+                    <select name="rec" id="certBatchSelect">
+                        <option value="">-- Semua Batch Klien --</option>
+                        <?php foreach ($batchSertifikat as $bs): ?>
+                            <option value="<?= bersihkan($bs['nomor_penerimaan']) ?>"
+                                    data-klien="<?= bersihkan($bs['klien']) ?>">
+                                <?= bersihkan($bs['nomor_penerimaan']) ?> (<?= fmtTgl($bs['tanggal_terima']) ?>)
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <button type="submit" class="btn btn-green" style="justify-self:start">&#11015; Download PDF Sertifikat</button>
+            </form>
+        </div>
+    </div>
+</div>
+
 <script>
 function switchTab(name, el) {
     document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
@@ -623,6 +707,17 @@ function hitungRecovery() {
     } else {
         prev.style.display = 'none';
     }
+}
+
+function filterBatchSertifikat() {
+    const klien = document.getElementById('certKlienSelect').value;
+    const batchSel = document.getElementById('certBatchSelect');
+    if (!batchSel) return;
+    batchSel.value = '';
+    batchSel.querySelectorAll('option').forEach(opt => {
+        if (!opt.value) return;
+        opt.hidden = klien !== '' && opt.dataset.klien !== klien;
+    });
 }
 </script>
 

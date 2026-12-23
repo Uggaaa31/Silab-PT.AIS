@@ -292,10 +292,18 @@ body{font-family:Arial,sans-serif;font-size:10pt;color:#222;background:#f0f4f0;}
         <div style="margin-top:16px;padding-top:14px;border-top:1px solid #e8f5e9;display:flex;gap:10px;align-items:center">
             <?php
             $urlCetak = 'export_pdf.php?cetak=1&klien=' . urlencode($klienFilter);
-            if ($recFilter) $urlCetak .= '&rec=' . urlencode($recFilter);
+            $urlDirect = 'sertifikat_pdf.php?klien=' . urlencode($klienFilter);
+            if ($recFilter) {
+                $urlCetak .= '&rec=' . urlencode($recFilter);
+                $urlDirect .= '&rec=' . urlencode($recFilter);
+            }
             ?>
+            <a href="<?= $urlDirect ?>" class="btn-l" style="text-decoration:none;display:inline-block;">
+                &#11015; Download PDF Langsung
+                <?= $recFilter ? '— ' . xe2($recFilter) : '— Semua Batch' ?>
+            </a>
             <a href="<?= $urlCetak ?>" target="_blank" class="btn-c">
-                &#128196; Cetak / Simpan PDF
+                &#128196; Cetak / Print Browser
                 <?= $recFilter ? '— ' . xe2($recFilter) : '— Semua Batch' ?>
             </a>
             <span style="font-size:8pt;color:#888">Tab baru akan terbuka &amp; dialog cetak muncul otomatis</span>
